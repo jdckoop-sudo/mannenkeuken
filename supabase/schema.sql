@@ -2266,3 +2266,23 @@ insert into public.dev_checks (title, area, status, note, updated_by)
 select $q$In Memoriam: condolences and emotes$q$, $q$Guild$q$, 'check',
   $q$Logged in: under a gravestone click "Pay respects": the window shows the emotes (one per player, click again = take back) and the condolences; post one, delete your own. Not logged in: "Choose your player". All gravestones are equally high.$q$, 'Claude'
 where not exists (select 1 from public.dev_checks where title = $q$In Memoriam: condolences and emotes$q$);
+
+-- 2026-12-01: Maand Dinky was posted every 5 minutes. ding_period only allowed kind 'day' and 'week', so the state of the 'month' post
+-- could never be saved. Allow 'month', and seed it from the day rows (= the numbers at the end of November) so the next Maand Dinky (1 Jan)
+-- has its starting point and the 1 Dec one is not posted once more.
+alter table public.ding_period drop constraint if exists ding_period_kind_check;
+alter table public.ding_period add constraint ding_period_kind_check check (kind in ('day', 'week', 'month'));
+
+insert into public.ding_period (kind, key, snap, updated_at)
+select 'month', key, snap, now() from public.ding_period
+where kind = 'day' and key <> '_run'
+on conflict (kind, key) do nothing;
+
+insert into public.ding_period (kind, key, snap, updated_at)
+values ('month', '_run', jsonb_build_object('date', '2026-12-01', 'since', '2026-12-01', 'xp', 0), now())
+on conflict (kind, key) do update set snap = excluded.snap, updated_at = now();
+
+insert into public.dev_checks (title, area, status, note, updated_by)
+select $q$Maand Dinky is posted only once$q$, $q$Discord$q$, 'check',
+  $q$After this SQL (run it first) and deploying ding-bot: select kind, key, snap from ding_period where key = '_run'; shows day, week and month (month = 2026-12-01). In #dings no new Maand Dinky appears every 5 minutes. On 1 Jan 2027 (from 00:07 Dutch time) Maand Dinky is posted exactly once, for December. The bot also refuses to post a kind twice on the same day (ding_status shows the message if the state could not be saved).$q$, 'Claude'
+where not exists (select 1 from public.dev_checks where title = $q$Maand Dinky is posted only once$q$);

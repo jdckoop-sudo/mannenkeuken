@@ -398,8 +398,14 @@ async function runPeriods(data, chars, states, discord, dryRun, force) {
     // no earlier post: the first Dag Dinky starts from now, the first Week Dinky is the whole time since the launch (posted on the first Monday)
     const seeded = kind !== 'day' && !rows.some((r) => r.key === '_run'); // week and month: the first one covers the whole time since the launch
     const last = rows.find((r) => r.key === '_run')?.snap ?? (seeded ? { date: '1970-01-01', since: LAUNCH_DAY, xp: 0 } : null);
-    const due = force === kind ? 'post' : periodDue(kind, last, now);
+    let due = force === kind ? 'post' : periodDue(kind, last, now);
     if (!due) continue;
+    // safety net (1 Dec 2026: the table refused 'month', the state was never saved and Maand Dinky was posted every 5 minutes): if the log shows this kind was already posted today, never post it again
+    if (due === 'post' && !dryRun) {
+      const midnight = new Date(`${now.date}T00:00:00Z`).getTime() - 2 * 3600 * 1000; // before Dutch midnight in any season
+      const logged = await db(`ding_log?select=id&kind=eq.${kind}&player_name=eq.&created_at=gte.${new Date(midnight).toISOString()}&limit=1`).catch(() => []);
+      if (logged?.length) { error = `Ding Dinky: ${kind} was already posted today but its state is not saved (check ding_period); not posting again`; continue; }
+    }
     const base = due === 'init' ? { chars: new Map(), ach: new Map() } : seeded ? launchBase(chars) : { chars: new Map(rows.filter((r) => r.key.startsWith('c:')).map((r) => [r.key.slice(2), r.snap])), ach: new Map(rows.filter((r) => r.key.startsWith('p:')).map((r) => [r.key.slice(2), new Set(r.snap.done ?? [])])) };
     const since = kind === 'week' && last?.since && last.since > addDays(now.date, -7) ? last.since : addDays(now.date, -7);
     const result = planPeriod({ kind, core, chars, states, base, today: now.date, since, prevXp: last?.xp ?? 0, discord });
