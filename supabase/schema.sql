@@ -2169,7 +2169,7 @@ where not exists (select 1 from public.dev_checks where title = $q$Opie Market: 
 
 insert into public.dev_checks (title, area, status, note, updated_by)
 select $q$Opie Market follows edits, finish and delete$q$, $q$Discord$q$, 'check',
-  $q$After this SQL: put a test listing on the Trade Market (posted in #loot-showcase). Edit it (quantity or note): within a minute the same Discord message changes, without a new ping. Mark it done: the message is struck through and grey ("finished"); Reopen: back to normal. Delete it: the message disappears. select * from public.market_posts order by posted_at desc; shows message_id and any error; select public.market_sync(true); shows what would change. Listings posted before 5 Dec are not followed (their message id is unknown).$q$, 'Claude'
+  $q$Put a test listing on the Market. Edit it: within a minute the same message in #loot-showcase changes (no new ping). Done: struck through and grey; Reopen: normal again. Delete: the message disappears. Errors: select * from market_posts order by posted_at desc; Preview: select market_sync(true); Listings from before 5 Dec are not followed.$q$, 'Claude'
 where not exists (select 1 from public.dev_checks where title = $q$Opie Market follows edits, finish and delete$q$);
 
 -- 2026-11-26: Ding Dinky recap with the character level first, dungeons completed and dungeon deaths; Maand Dinky (Jelle)
