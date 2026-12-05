@@ -1960,20 +1960,23 @@ grant execute on function public.set_gallery_tag(uuid, text, boolean) to anon, a
 -- No Edge Function: the trigger calls market_post(), which posts with pg_net (like Odin). The webhook URL is a secret: only in
 -- the Vault as market_webhook_url (Supabase > Integrations > Vault > Secrets). Without it nothing is posted and the market keeps working.
 -- See the message without posting:  select public.market_post('<listing id>', true);   What Discord said:  select * from net._http_response order by created desc limit 5;
-create or replace function public.market_post(p_id uuid, p_dry boolean default false)
-returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+-- 2026-12-05: the message is built by market_body() so the first post and the later edits (market_sync(), below) use the same text.
+-- A finished listing (status done) gets a "finished" version of the message.
+create or replace function public.market_body(p_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   l record;
-  v_url text;
   v_tags text := '';
   v_ids jsonb := '[]'::jsonb;
   v_name text;
   v_id text;
-  v_body jsonb;
   v_fields jsonb := '[]'::jsonb;
+  v_done boolean;
+  v_what text;
 begin
   select * into l from public.listings where id = p_id;
-  if not found then return jsonb_build_object('result', 'no listing'); end if;
+  if not found then return null; end if;
+  v_done := l.status = 'done';
   foreach v_name in array coalesce(l.pinged, '{}') loop
     select discord_id into v_id from public.players where player_name = v_name;
     if v_id is not null and v_id ~ '^[0-9]{5,25}$' then
@@ -1989,27 +1992,64 @@ begin
   if l.quantity > 1 then
     v_fields := v_fields || jsonb_build_object('name', 'Quantity', 'value', l.quantity::text, 'inline', true);
   end if;
-  v_body := jsonb_build_object(
+  v_what := '**' || replace(l.item, '*', '') || '**' || case when l.quantity > 1 then ' ×' || l.quantity else '' end;
+  return jsonb_build_object(
     'username', 'Opie Market',
-    'content', case when l.kind = 'offer' then '🛒 **' else '🔎 **' end || replace(l.author_name, '*', '') || '** '
-      || case when l.kind = 'offer' then 'offers' else 'is looking for' end || ' **' || replace(l.item, '*', '') || '**'
-      || case when l.quantity > 1 then ' ×' || l.quantity else '' end || ' on the Trade Market!'
+    'content', case
+        when v_done then '✅ ~~**' || replace(l.author_name, '*', '') || '** '
+          || case when l.kind = 'offer' then 'offers' else 'is looking for' end || ' ' || v_what || '~~ (finished)'
+        else case when l.kind = 'offer' then '🛒 **' else '🔎 **' end || replace(l.author_name, '*', '') || '** '
+          || case when l.kind = 'offer' then 'offers' else 'is looking for' end || ' ' || v_what || ' on the Trade Market!'
+      end
       || case when v_tags <> '' then E'\nTagged:' || v_tags else '' end,
     'embeds', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
-      'title', case when l.kind = 'offer' then 'Offer: ' else 'Wanted: ' end || l.item,
+      'title', case when v_done then 'Finished: ' when l.kind = 'offer' then 'Offer: ' else 'Wanted: ' end || l.item,
       'url', 'https://jdckoop-sudo.github.io/mannenkeuken/market.html',
       'description', nullif(btrim(coalesce(l.note, '')), ''),
-      'color', case when l.kind = 'offer' then 4235597 else 15105570 end,
+      'color', case when v_done then 9807270 when l.kind = 'offer' then 4235597 else 15105570 end,
       'fields', case when jsonb_array_length(v_fields) > 0 then v_fields end,
-      'footer', jsonb_build_object('text', 'Mannenkeuken Trade Market · open the link to reserve or help'),
+      'footer', jsonb_build_object('text', case when v_done then 'Mannenkeuken Trade Market · this listing is finished'
+        else 'Mannenkeuken Trade Market · open the link to reserve or help' end),
       'timestamp', to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))),
-    -- only the tagged players are pinged, whatever the text says
+    -- only the tagged players are pinged, whatever the text says (an edit never pings)
     'allowed_mentions', jsonb_build_object('parse', '[]'::jsonb, 'users', v_ids));
+end $$;
+revoke all on function public.market_body(uuid) from public, anon, authenticated;
+
+-- 2026-12-05: which Discord message belongs to which listing, so an edit, finish or delete changes that message (market_sync()).
+-- No foreign key on purpose: a deleted listing must still be found to delete its message. Only the functions below use it.
+create table if not exists public.market_posts (
+  listing_id uuid primary key,
+  request_id bigint,              -- pg_net request of the first post; its answer (net._http_response) holds the message id
+  message_id text,
+  fingerprint text,               -- md5 of the message as it is in Discord now
+  state text not null default 'posted' check (state in ('posted', 'deleted', 'failed')),
+  posted_at timestamptz not null default now(),
+  synced_at timestamptz,
+  error text
+);
+alter table public.market_posts enable row level security; -- no policies: nobody reads or writes it from the site
+
+create or replace function public.market_post(p_id uuid, p_dry boolean default false)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_url text;
+  v_body jsonb;
+  v_req bigint;
+begin
+  v_body := public.market_body(p_id);
+  if v_body is null then return jsonb_build_object('result', 'no listing'); end if;
   if p_dry then return jsonb_build_object('result', 'dry run', 'body', v_body); end if;
   select decrypted_secret into v_url from vault.decrypted_secrets where name = 'market_webhook_url' limit 1;
   if v_url is null or v_url !~ '^https://([a-z]+\.)?discord(app)?\.com/api/webhooks/' then return jsonb_build_object('result', 'no webhook'); end if;
-  perform net.http_post(url := v_url, headers := jsonb_build_object('Content-Type', 'application/json'), body := v_body);
-  return jsonb_build_object('result', 'posted');
+  -- ?wait=true: Discord answers with the message (and its id) instead of an empty 204
+  v_req := net.http_post(url := split_part(v_url, '?', 1) || '?wait=true',
+    headers := jsonb_build_object('Content-Type', 'application/json'), body := v_body);
+  insert into public.market_posts (listing_id, request_id, fingerprint)
+  values (p_id, v_req, md5(v_body::text))
+  on conflict (listing_id) do update set request_id = excluded.request_id, message_id = null,
+    fingerprint = excluded.fingerprint, state = 'posted', posted_at = now(), synced_at = null, error = null;
+  return jsonb_build_object('result', 'posted', 'request', v_req);
 end $$;
 -- only the trigger (and the SQL Editor) may start it: not the site, not a logged-in player
 revoke all on function public.market_post(uuid, boolean) from public, anon, authenticated;
@@ -2028,10 +2068,109 @@ revoke all on function public.market_post_new() from public, anon, authenticated
 drop trigger if exists market_post_new on public.listings;
 create trigger market_post_new after insert on public.listings for each row execute function public.market_post_new();
 
+-- 2026-12-05: Opie Market follows the listing (Jelle: the message did not change when a listing was edited or deleted).
+-- Every minute market_sync() compares each posted message with the listing as it is now:
+--   edited (item, quantity, note, profession, tags) -> the same Discord message is edited (no new ping);
+--   finished -> the message shows it is finished (struck through, grey); reopened -> back to normal;
+--   deleted  -> the Discord message is deleted.
+-- pg_net cannot PATCH, so this uses the http extension (synchronous, max. 5 s per call); that is why it runs in the timer and not in
+-- the trigger: saving a listing on the site never waits for Discord. Only listings posted after this SQL have a known message.
+-- Look without changing anything:  select public.market_sync(true);   State per listing:  select * from public.market_posts order by posted_at desc;
+create extension if not exists http with schema extensions;
+
+create or replace function public.market_sync(p_dry boolean default false)
+returns jsonb language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare
+  m record;
+  r record;
+  v_url text;
+  v_msg text;
+  v_body jsonb;
+  v_fp text;
+  v_res extensions.http_response;
+  v_out jsonb := '[]'::jsonb;
+begin
+  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'market_webhook_url' limit 1;
+  if v_url is null or v_url !~ '^https://([a-z]+\.)?discord(app)?\.com/api/webhooks/' then return jsonb_build_object('result', 'no webhook'); end if;
+  v_url := split_part(v_url, '?', 1);
+  perform extensions.http_set_curlopt('CURLOPT_TIMEOUT_MS', '5000');
+  for m in select * from public.market_posts where state = 'posted' order by posted_at loop
+    begin
+      v_msg := m.message_id;
+      -- 1) the message id, from Discord's answer to the first post (pg_net keeps answers for a few hours)
+      if v_msg is null then
+        select status_code, content, error_msg, timed_out into r from net._http_response where id = m.request_id;
+        if not found then
+          if m.posted_at < now() - interval '1 hour' then
+            if not p_dry then update public.market_posts set state = 'failed', error = 'no answer from Discord' where listing_id = m.listing_id; end if;
+          end if;
+          continue; -- not answered yet: next minute
+        end if;
+        if r.status_code between 200 and 299 then
+          begin v_msg := r.content::jsonb->>'id'; exception when others then v_msg := null; end;
+        end if;
+        if v_msg is null or v_msg !~ '^[0-9]{5,25}$' then
+          if not p_dry then
+            update public.market_posts set state = 'failed',
+              error = left(coalesce('HTTP ' || r.status_code || ': ' || r.content, r.error_msg, 'no message id'), 300)
+            where listing_id = m.listing_id;
+          end if;
+          continue;
+        end if;
+        if not p_dry then update public.market_posts set message_id = v_msg where listing_id = m.listing_id; end if;
+      end if;
+
+      v_body := public.market_body(m.listing_id);
+      -- 2) listing deleted: delete the message
+      if v_body is null then
+        v_out := v_out || jsonb_build_object('listing', m.listing_id, 'action', 'delete');
+        if not p_dry then
+          v_res := extensions.http_delete(v_url || '/messages/' || v_msg);
+          if v_res.status in (200, 204, 404) then
+            update public.market_posts set state = 'deleted', synced_at = now(), error = null where listing_id = m.listing_id;
+          else
+            update public.market_posts set error = left('delete: HTTP ' || v_res.status || ': ' || coalesce(v_res.content, ''), 300) where listing_id = m.listing_id;
+          end if;
+        end if;
+        continue;
+      end if;
+
+      -- 3) listing changed (edited, finished, reopened): edit the message
+      v_fp := md5(v_body::text);
+      if v_fp is distinct from m.fingerprint then
+        v_out := v_out || jsonb_build_object('listing', m.listing_id, 'action', 'edit');
+        if not p_dry then
+          v_res := extensions.http_patch(v_url || '/messages/' || v_msg, (v_body - 'username')::text, 'application/json');
+          if v_res.status between 200 and 299 then
+            update public.market_posts set fingerprint = v_fp, synced_at = now(), error = null where listing_id = m.listing_id;
+          elsif v_res.status = 404 then -- someone deleted the message in Discord: stop following it
+            update public.market_posts set state = 'deleted', error = 'message no longer in Discord' where listing_id = m.listing_id;
+          else
+            update public.market_posts set error = left('edit: HTTP ' || v_res.status || ': ' || coalesce(v_res.content, ''), 300) where listing_id = m.listing_id;
+          end if;
+        end if;
+      end if;
+    exception when others then -- one bad row (or a Discord timeout) never stops the others; tried again next minute
+      if not p_dry then update public.market_posts set error = left(sqlerrm, 300) where listing_id = m.listing_id; end if;
+    end;
+  end loop;
+  return jsonb_build_object('result', case when p_dry then 'dry run' else 'ok' end, 'changes', v_out);
+end $$;
+-- only the timer (and the SQL Editor) may start it
+revoke all on function public.market_sync(boolean) from public, anon, authenticated;
+
+select cron.unschedule(jobid) from cron.job where jobname = 'market-sync';
+select cron.schedule('market-sync', '* * * * *', $job$ select public.market_sync(); $job$);
+
 insert into public.dev_checks (title, area, status, note, updated_by)
 select $q$Opie Market: new listings in #loot-showcase$q$, $q$Discord$q$, 'check',
   $q$After the SQL and after the webhook URL of Opie Market is in the Vault as market_webhook_url: put a new offer or request on the Trade Market. Opie Market posts it once in #loot-showcase, tagged players get an @mention. Editing or finishing a listing posts nothing; the listings from before are never posted. Look without posting: select public.market_post('<id>', true);$q$, 'Claude'
 where not exists (select 1 from public.dev_checks where title = $q$Opie Market: new listings in #loot-showcase$q$);
+
+insert into public.dev_checks (title, area, status, note, updated_by)
+select $q$Opie Market follows edits, finish and delete$q$, $q$Discord$q$, 'check',
+  $q$Put a test listing on the Market. Edit it: within a minute the same message in #loot-showcase changes (no new ping). Done: struck through and grey; Reopen: normal again. Delete: the message disappears. Errors: select * from market_posts order by posted_at desc; Preview: select market_sync(true); Listings from before 5 Dec are not followed.$q$, 'Claude'
+where not exists (select 1 from public.dev_checks where title = $q$Opie Market follows edits, finish and delete$q$);
 
 -- 2026-11-26: Ding Dinky recap with the character level first, dungeons completed and dungeon deaths; Maand Dinky (Jelle)
 -- the counters of the previous run per character: deaths in dungeons and raids (stats.dungeonDeaths) and the boss kills per dungeon (stats.bosses)
