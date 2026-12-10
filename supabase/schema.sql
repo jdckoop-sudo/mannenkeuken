@@ -1499,50 +1499,11 @@ select $q$Guild bank contents on the Bank page$q$, $q$Bank$q$, 'check',
   $q$After this SQL: Bank > Guild bank shows 56 items (tab 1) with Wowhead hover and the notice about saving gold is gone. Search works, a member can reserve an item, and the gold card says Guild gold.$q$, 'Claude'
 where not exists (select 1 from public.dev_checks where title = $q$Guild bank contents on the Bank page$q$);
 
--- 2026-11-15: Odin (Jelle). Every day at 02:30 and at 14:30 Dutch time a webhook called Odin posts "NATVOERTIJD!" with an @mention of Laurens in the
--- Discord channel kletsen. No Edge Function: pg_cron starts odin_call(), which posts to the Discord webhook with pg_net.
--- The webhook URL is a secret: it lives only in the Vault, under the name odin_webhook_url (Supabase > Integrations > Vault > Secrets). Never in the repo.
--- Without that secret nothing is posted. Test:  select public.odin_call(true);   See what it did:  select * from net._http_response order by created desc limit 5;
--- pg_cron runs in UTC and the Netherlands has winter and summer time, so the job starts at the four UTC half hours that can be 02:30 or 14:30 here;
--- odin_due() lets only the right one through.
-create or replace function public.odin_due(p_at timestamptz default now())
-returns boolean language sql stable set search_path = public, pg_temp as $$
-  select extract(hour from p_at at time zone 'Europe/Amsterdam') in (2, 14)
-     and extract(minute from p_at at time zone 'Europe/Amsterdam') between 30 and 39;
-$$;
-
-create or replace function public.odin_call(p_force boolean default false)
-returns text language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_url text;
-  v_id text;
-begin
-  if not p_force and not public.odin_due() then return 'not now'; end if;
-  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'odin_webhook_url' limit 1;
-  if v_url is null or v_url !~ '^https://([a-z]+\.)?discord(app)?\.com/api/webhooks/' then return 'no webhook'; end if;
-  select discord_id into v_id from public.players where player_name = 'Laurens';
-  perform net.http_post(
-    url := v_url,
-    headers := jsonb_build_object('Content-Type', 'application/json'),
-    body := jsonb_build_object(
-      'username', 'Odin',
-      'content', case when v_id is null then '**Laurens** NATVOERTIJD!' else '<@' || v_id || '> NATVOERTIJD!' end,
-      -- only Laurens is pinged, whatever the text says
-      'allowed_mentions', case when v_id is null then jsonb_build_object('parse', '[]'::jsonb) else jsonb_build_object('users', jsonb_build_array(v_id)) end)
-  );
-  return 'posted';
-end $$;
-
--- only the timer (and the SQL Editor) may start it: not the site, not a logged-in player
-revoke all on function public.odin_call(boolean) from public, anon, authenticated;
-
+-- 2026-12-10: Odin (NATVOERTIJD! in #kletsen, since 2026-11-15) is gone, no longer used (Jelle). This stops the timer and removes what he left in the database.
 select cron.unschedule(jobid) from cron.job where jobname = 'odin';
-select cron.schedule('odin', '30 0,1,12,13 * * *', $job$ select public.odin_call(); $job$);
-
-insert into public.dev_checks (title, area, status, note, updated_by)
-select $q$Odin: NATVOERTIJD! in #kletsen at 02:30 and 14:30$q$, $q$Discord$q$, 'check',
-  $q$After the SQL and after the webhook URL of Odin is in the Vault as odin_webhook_url: at 02:30 and at 14:30 (Dutch time) Odin posts NATVOERTIJD! in #kletsen with an @mention of Laurens. Test right away: select public.odin_call(true); (gives posted, no webhook or not now). Not callable from the site (anon / logged-in players get permission denied).$q$, 'Claude'
-where not exists (select 1 from public.dev_checks where title = $q$Odin: NATVOERTIJD! in #kletsen at 02:30 and 14:30$q$);
+drop function if exists public.odin_call(boolean);
+drop function if exists public.odin_due(timestamptz);
+delete from public.dev_checks where title = $q$Odin: NATVOERTIJD! in #kletsen at 02:30 and 14:30$q$;
 
 -- 2026-11-14: Ding Dinky only after a session (the log out), at the end of the day and at the end of the week. No change to the database: update-characters keeps
 -- the level of the profile as profileLevel in blizzard_characters.data and ding-bot uses that one (docs/instructies.md, "Alleen na een sessie"). Only a line for the checklist.
@@ -1957,7 +1918,7 @@ grant execute on function public.set_gallery_tag(uuid, text, boolean) to anon, a
 -- 2026-11-23: Opie Market. Every NEW listing on the Trade Market (offer or request) gets one message in the Discord channel
 -- #loot-showcase, posted by the webhook "Opie Market"; players tagged on the listing get an @mention (players.discord_id;
 -- without an id their name in bold, nobody pinged). Listings that already existed are never posted (only an insert starts it).
--- No Edge Function: the trigger calls market_post(), which posts with pg_net (like Odin). The webhook URL is a secret: only in
+-- No Edge Function: the trigger calls market_post(), which posts with pg_net. The webhook URL is a secret: only in
 -- the Vault as market_webhook_url (Supabase > Integrations > Vault > Secrets). Without it nothing is posted and the market keeps working.
 -- See the message without posting:  select public.market_post('<listing id>', true);   What Discord said:  select * from net._http_response order by created desc limit 5;
 -- 2026-12-05: the message is built by market_body() so the first post and the later edits (market_sync(), below) use the same text.
@@ -2190,7 +2151,7 @@ where not exists (select 1 from public.dev_checks where title = $q$Ding Dinky: c
 -- is set back to Alt (Main when the player has no main) by memorial_check() itself. A Quit alt of a player who still plays also rests on the page (Quit section);
 -- when it is played again it comes back the same way, with its own "is back" post.
 -- Opie Gedenk posts once per death and once per rising (with an @mention of the player). Webhook URL only in the Vault as gedenk_webhook_url (never in the repo or a chat).
--- No Edge Function: pg_cron starts memorial_check(), which posts with pg_net (like Odin and Opie Market).
+-- No Edge Function: pg_cron starts memorial_check(), which posts with pg_net (like Opie Market).
 -- Test without writing or posting:  select public.memorial_check(true);   Discord's answer:  select * from net._http_response order by created desc limit 5;
 
 -- when a character was set to Quit (a login after this moment = played again)
