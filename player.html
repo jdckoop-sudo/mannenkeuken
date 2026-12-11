@@ -44,7 +44,7 @@ import { renderHeader } from './js/layout.js?v=__V__';
 import { LAUNCH } from './js/releases.js?v=__V__';
 import { supabase } from './js/supabase.js?v=__V__';
 import { esc } from './js/sheet.js?v=__V__';
-import { loadCharacters, loadBlizzard, gameTotals, gameStatTiles, statsFor, characterUrl, playerForUser, statusLabel } from './js/players.js?v=__V__';
+import { loadCharacters, loadBlizzard, gameTotals, gameStatTiles, statsFor, characterUrl, playerForUser, statusLabel, sortMainFirst } from './js/players.js?v=__V__';
 import { characterDoll } from './js/charpicture.js?v=__V__';
 import { refreshTooltips } from './js/itemsearch.js?v=__V__';
 import { achIcon, achDefs } from './js/achicons.js?v=__V__';
@@ -59,8 +59,7 @@ if (!target) {
   document.getElementById('chars').innerHTML = '<p class="muted">Pick a player on the <a href="roster.html">Roster</a>.</p>';
 } else {
   const p = players.find((x) => x.player_name.toLowerCase() === target.toLowerCase());
-  const chars = characters.filter((c) => (c.player || '').toLowerCase() === target.toLowerCase())
-    .sort((a, b) => (a.kind === 'Main' ? -1 : 1) - (b.kind === 'Main' ? -1 : 1) || (b.level ?? 0) - (a.level ?? 0));
+  const chars = sortMainFirst(characters.filter((c) => (c.player || '').toLowerCase() === target.toLowerCase())); // main first, then by level
   document.title = `${target} – Mannenkeuken`;
   document.getElementById('title').textContent = target;
   // Player colour from css/style.css (--player-<name>); unknown players keep the normal heading colour.

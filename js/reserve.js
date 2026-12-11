@@ -1,17 +1,14 @@
 // Reserving items (guild bank and trade market): who reserves, for which of their characters, how many.
 import { esc } from './sheet.js?v=__V__';
 import { mine } from './supabase.js?v=__V__';
-import { loadCharacters, playerForUser, characterUrl } from './players.js?v=__V__';
+import { loadCharacters, playerForUser, characterUrl, sortMainFirst } from './players.js?v=__V__';
 
-// The logged-in member's characters (main first), for the "reserve for" dropdown.
+// The logged-in member's characters for the "reserve for" dropdown: the main first, then by level, highest first (sortMainFirst).
 export async function myCharacters(user) {
   if (!user) return [];
   const { characters } = await loadCharacters();
   const me = playerForUser(user);
-  return characters
-    .filter((c) => c.hasName && c.status !== 'Gestopt' && me && c.player === me)
-    .sort((a, b) => (a.kind === 'Main' ? -1 : 1) - (b.kind === 'Main' ? -1 : 1))
-    .map((c) => c.name);
+  return sortMainFirst(characters.filter((c) => c.hasName && c.status !== 'Gestopt' && me && c.player === me)).map((c) => c.name);
 }
 
 // Lines like "2× for Bunte Bapsimus – reserved by Dirk-Christiaan [Cancel]".
