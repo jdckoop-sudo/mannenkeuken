@@ -108,7 +108,7 @@ import { loadMembers, esc } from './js/sheet.js?v=__V__';
 import { supabase, getMyCharacters, mine } from './js/supabase.js?v=__V__';
 import { upcomingReleases, releaseWhen, LAUNCH } from './js/releases.js?v=__V__';
 import { goldBar, goldHtml } from './js/gold.js?v=__V__';
-import { loadCharacters, loadBlizzard, gameTotals, gameStatTiles, playerForUser, playerUrl, characterUrl } from './js/players.js?v=__V__';
+import { loadCharacters, loadBlizzard, gameTotals, gameStatTiles, playerForUser, playerUrl, characterUrl, sortMainFirst } from './js/players.js?v=__V__';
 import { loadHistory } from './js/historychart.js?v=__V__';
 import { loadItems, qualityColor, wowheadUrl, refreshTooltips } from './js/itemsearch.js?v=__V__';
 import { questUrl } from './js/quests.js?v=__V__';
@@ -181,7 +181,9 @@ async function drawMe() {
   if (!supabase || !user) { box.innerHTML = '<p class="muted">Choose your player (top right) to see your character here.</p>'; return; }
   const myList = await getMyCharacters(user);
   const profile = myList.find((c) => c.status === 'Main') ?? (myList.length === 1 ? myList[0] : null);
-  const alts = myList.filter((c) => c !== profile);
+  // The other characters by level, highest first (sortMainFirst, the order of the whole site); the level as shown on the card (from the game where it knows it)
+  const shownLevel = (c) => Number(all.find((m) => (m.character || '').trim().toLowerCase() === (c.character_name || '').trim().toLowerCase())?.level) || Number(c.level) || 0;
+  const alts = sortMainFirst(myList.filter((c) => c !== profile), shownLevel);
   if (!profile?.character_name) {
     box.innerHTML = '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:12px"><p class="muted">You have not set your main character yet.</p><a class="btn" href="profile.html">Set up my profile</a></div>';
     return;

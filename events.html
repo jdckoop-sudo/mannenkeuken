@@ -89,7 +89,7 @@ import { renderHeader } from './js/layout.js?v=__V__';
 import { supabase, displayName, isGuildMember, getProfile, getMyCharacters, mine } from './js/supabase.js?v=__V__';
 import { esc } from './js/sheet.js?v=__V__';
 import { releases, upcomingReleases, releaseWhen, releaseSource } from './js/releases.js?v=__V__';
-import { loadPlayers, playerForUser, playerUrl } from './js/players.js?v=__V__';
+import { loadPlayers, playerForUser, playerUrl, loadBlizzard, sortMainFirst } from './js/players.js?v=__V__';
 import { attachItemSearch, refreshTooltips } from './js/itemsearch.js?v=__V__';
 import { loadQuestSuggestions, questUrl as questLink } from './js/quests.js?v=__V__';
 import { loadDungeonSuggestions, findDungeon, dungeonUrl, dungeonInfo } from './js/dungeons.js?v=__V__';
@@ -101,8 +101,11 @@ const questSearchUrl = (q) => `https://www.wowhead.com/forever/search?q=${encode
 const user = await renderHeader();
 const canPost = !!(supabase && user && await isGuildMember());
 const profile = canPost ? await getProfile(user) : null;
-// My characters to sign up with (main first, then the alts; Quit is left out by getMyCharacters)
-const myChars = canPost ? (await getMyCharacters(user)).sort((a, b) => (b.name === profile?.name) - (a.name === profile?.name)) : [];
+// My characters to sign up with: the main first, then the alts by level, highest first (sortMainFirst; the level from the game where it knows it).
+// Quit is left out by getMyCharacters.
+const myBlizzard = canPost ? await loadBlizzard() : null;
+const gameLevel = (c) => { const e = myBlizzard?.characters?.[String(c.name ?? '').trim().toLowerCase()]; return Number(e?.status === 'ok' || e?.status === 'guild' ? e.level : c.level) || 0; };
+const myChars = canPost ? sortMainFirst(await getMyCharacters(user), gameLevel) : [];
 const form = document.getElementById('new');
 const toggle = document.getElementById('toggle-new');
 const ROLES = ['Tank', 'Healer', 'DPS'];

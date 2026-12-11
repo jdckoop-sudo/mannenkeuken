@@ -3,7 +3,7 @@ import { esc } from './sheet.js?v=__V__';
 import { isDevMode } from './layout.js?v=__V__';
 import { achIcon, achDefs } from './achicons.js?v=__V__';
 import { characterFrame } from './charpicture.js?v=__V__';
-import { playerUrl } from './players.js?v=__V__';
+import { playerUrl, sortMainFirst } from './players.js?v=__V__';
 import { BRANCHES, ACHIEVEMENTS, BY_ID, METERS, fmtNum, loadAchievementData, guildMeters, evaluate, summarize, saveOverrides, clearOverrides, reloadOverrides } from './achievements.js?v=__V__';
 
 const NODE = 66; const NODE_W = 150;
@@ -88,7 +88,7 @@ export async function initTree({ user, tree, summary, who, modal, portrait }) {
   // The portrait of the player you are viewing (his main, or his highest character): a click goes to his player page.
   function renderPortrait() {
     if (!portrait) return;
-    const mine = data.characters.filter((c) => c.player === view && c.status !== 'Gestopt').sort((a, b) => (b.status === 'Main') - (a.status === 'Main') || (b.level ?? 0) - (a.level ?? 0));
+    const mine = sortMainFirst(data.characters.filter((c) => c.player === view && c.status !== 'Gestopt')); // main first, then by level
     const c = mine[0];
     const link = document.createElement('a'); link.className = 'ach-portrait-link'; link.href = playerUrl(view); link.setAttribute('aria-label', `Open the player page of ${view}`);
     link.append(characterFrame(c ? data.blizzard?.characters?.[c.name.toLowerCase()] : null, c?.name ?? view, c?.class));

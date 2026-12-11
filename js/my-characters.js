@@ -4,7 +4,7 @@
 // Level and professions come from the game. The database enforces the same rules (trigger characters_guard in supabase/schema.sql).
 import { supabase, getMyCharacters } from './supabase.js?v=__V__';
 import { esc, loadBlizzard, hasApiBasics } from './sheet.js?v=__V__';
-import { baseRace, playerUrl, characterUrl } from './players.js?v=__V__';
+import { baseRace, playerUrl, characterUrl, sortMainFirst } from './players.js?v=__V__';
 import { wireCharacterFields } from './charform.js?v=__V__';
 import { rolesForClass } from './wowdata.js?v=__V__';
 import { refreshTooltips } from './itemsearch.js?v=__V__';
@@ -17,8 +17,7 @@ export const formRace = (race) => (race === 'Skyborne' ? 'Skyborne (Horde)' : ra
 export const isKnown = (entry) => hasApiBasics(entry);
 // Alts: highest level first (the game's level when it knows the character), then by name.
 export function sortAlts(alts, entryOf) {
-  const level = (c) => Number(hasApiBasics(entryOf(c)) ? entryOf(c).level : c.level) || 0;
-  return [...alts].sort((a, b) => level(b) - level(a) || String(a.name).localeCompare(String(b.name)));
+  return sortMainFirst(alts, (c) => Number(hasApiBasics(entryOf(c)) ? entryOf(c).level : c.level) || 0);
 }
 const friendly = (error) => (error.code === '23505' ? 'A character with this name already exists.' : error.message);
 

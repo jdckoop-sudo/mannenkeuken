@@ -11,6 +11,16 @@ const norm = (s) => String(s ?? '').trim().toLowerCase();
 export const baseRace = (r) => String(r ?? '').replace(/\s*\((Horde|Alliance)\)$/, '');
 const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
 
+// The characters of one player, in the order the whole site uses (11 Dec 2026, Justin): the main first, then the others by level, highest first,
+// then by name. Works for every shape we have: rows of the table characters (status, level, name) and loadCharacters() (kind, level, name).
+// levelOf: give the level from the game where the page has it (e.g. loadBlizzard()); by default the row's own level, which loadCharacters()
+// already takes from the game (applyApi).
+export const isMainCharacter = (c) => c?.status === 'Main' || c?.kind === 'Main';
+export function sortMainFirst(list, levelOf = (c) => num(c.level)) {
+  return [...list].sort((a, b) => isMainCharacter(b) - isMainCharacter(a) || (levelOf(b) ?? 0) - (levelOf(a) ?? 0)
+    || String(a.name ?? a.character_name ?? '').localeCompare(String(b.name ?? b.character_name ?? '')));
+}
+
 export const playerUrl = (name) => `player.html?name=${encodeURIComponent(name)}`;
 export const characterUrl = (name) => `character.html?name=${encodeURIComponent(name)}`;
 
